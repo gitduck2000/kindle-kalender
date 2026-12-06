@@ -252,6 +252,7 @@ def hole_vrm(token, anlage):
         "pv_w": sum(pv) if pv else codes.get("Pdc"),
         "verbrauch_w": summe(*("/Ac/Consumption/%s/Power" % l for l in phasen)),
         "netz_w": summe(*("/Ac/Grid/%s/Power" % l for l in phasen)),
+        "eingang_w": summe(*("/Ac/ActiveIn/%s/P" % l for l in phasen)),
         "pv_heute_kwh": None,
         "akku_v": pfade.get("/Dc/Battery/Voltage", codes.get("bv")),
         "akku_temp": pfade.get("/Dc/Battery/Temperature"),
@@ -291,6 +292,8 @@ def zeichne_vrm(d, vrm, y, rand):
         return y + 70
     kw, kh = (W - 2 * rand - 16) / 2, 118
     netz = vrm.get("netz_w")
+    if netz is None:
+        netz = vrm.get("eingang_w")
     netz_titel = "Landstrom"
     akku = vrm.get("akku_w")
     if akku is None or abs(akku) < 20:
@@ -301,7 +304,8 @@ def zeichne_vrm(d, vrm, y, rand):
         akku_zeile = "entlädt " + leistung(akku)
         rest = vrm.get("restzeit_s")
         if rest:
-            akku_zeile += f" · noch {round(rest / 3600)} h"
+            stunden = rest / 3600 if rest > 2000 else rest  # VRM liefert Stunden
+            akku_zeile += f" · noch {round(stunden)} h"
     soc = vrm.get("soc")
     kacheln = [
         ("Akku", "–" if soc is None else f"{round(soc)} %", akku_zeile),
