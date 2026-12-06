@@ -38,6 +38,9 @@ jobs:
           LAT: ${{ vars.LAT || '52.475' }}
           LON: ${{ vars.LON || '13.335' }}
           AUSGABE: site/${{ secrets.BILDNAME || 'dashboard' }}.png
+          VRM_TOKEN: ${{ secrets.VRM_TOKEN }}
+          VRM_ANLAGE: ${{ vars.VRM_ANLAGE || '156732' }}
+          VRM_DEBUG: "1"
         run: |
           python render.py
           echo "Hier gibt es nichts zu sehen." > site/index.html
