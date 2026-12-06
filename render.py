@@ -130,6 +130,52 @@ def zeichne_symbol(draw, art, cx, cy, s):
                        cx + s * 0.04, cy + s * 0.32, cx - s * 0.08, cy + s * 0.46], fill=0, width=lw)
 
 
+def hole_wetter_brightsky(lat, lon):
+    """Ausweichquelle: Bright Sky (Daten des Deutschen Wetterdienstes), ohne Schluessel."""
+    import requests
+    from collections import Counter
+    heute = dt.datetime.now(TZ).date()
+    r = requests.get("https://api.brightsky.dev/current_weather",
+                     params={"lat": lat, "lon": lon, "tz": "Europe/Berlin"}, timeout=20)
+    r.raise_for_status()
+    jetzt = r.json()["weather"]
+    r = requests.get("https://api.brightsky.dev/weather",
+                     params={"lat": lat, "lon": lon, "tz": "Europe/Berlin", "date": heute.isoformat(),
+                             "last_date": (heute + dt.timedelta(days=8)).isoformat()}, timeout=20)
+    r.raise_for_status()
+    stunden = {}
+    for h in r.json()["weather"]:
+        zeit = dt.datetime.fromisoformat(h["timestamp"]).astimezone(TZ)
+        stunden.setdefault(zeit.date(), []).append((zeit.hour, h))
+
+    def art_aus(icons):
+        zahl = Counter(icons)
+        if zahl["thunderstorm"] or zahl["hail"]:
+            return 95
+        if zahl["snow"] + zahl["sleet"] >= 2:
+            return 71
+        if zahl["rain"] >= 2:
+            return 61
+        rest = Counter({k: v for k, v in zahl.items() if k in
+                        ("clear-day", "clear-night", "partly-cloudy-day", "partly-cloudy-night", "cloudy", "fog")})
+        haeufig = rest.most_common(1)[0][0] if rest else "cloudy"
+        return {"clear-day": 0, "clear-night": 0, "partly-cloudy-day": 2, "partly-cloudy-night": 2,
+                "fog": 45}.get(haeufig, 3)
+
+    tage = []
+    for tag in sorted(stunden):
+        werte = [h for _, h in stunden[tag]]
+        temps = [h["temperature"] for h in werte if h.get("temperature") is not None]
+        if not temps:
+            continue
+        tagsueber = [h.get("icon") for st, h in stunden[tag] if 8 <= st <= 20] or [h.get("icon") for h in werte]
+        regen = [h.get("precipitation_probability") for h in werte if h.get("precipitation_probability") is not None]
+        tage.append({"datum": tag, "code": art_aus(tagsueber), "min": min(temps), "max": max(temps),
+                     "regen": max(regen) if regen else None})
+    jetzt_code = art_aus([jetzt.get("icon")] * 2)
+    return {"temp": jetzt.get("temperature"), "code": jetzt_code, "tage": tage[:8]}
+
+
 # --- Kalender ---------------------------------------------------------------
 
 def hole_termine(urls, start, ende):
@@ -320,10 +366,14 @@ def main():
         wetter, termine = demo_daten(jetzt)
     else:
         wetter = None
-        try:
-            wetter = hole_wetter(os.environ.get("LAT", "52.52"), os.environ.get("LON", "13.40"))
-        except Exception as e:  # Wetter darf fehlen, Kalender trotzdem zeigen
-            print("Wetter nicht verfuegbar:", e, file=sys.stderr)
+        lat, lon = os.environ.get("LAT", "52.52"), os.environ.get("LON", "13.40")
+        for quelle in (hole_wetter, hole_wetter_brightsky):
+            try:
+                wetter = quelle(lat, lon)
+                print("Wetter von", quelle.__name__)
+                break
+            except Exception as e:  # Wetter darf fehlen, Kalender trotzdem zeigen
+                print("Wetter nicht verfuegbar:", quelle.__name__, e, file=sys.stderr)
         start = dt.datetime.combine(jetzt.date(), dt.time.min, TZ)
         urls = os.environ.get("ICAL_URLS", "").split()
         termine = hole_termine(urls, start, start + dt.timedelta(days=tage)) if urls else []
