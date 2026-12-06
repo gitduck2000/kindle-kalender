@@ -2,7 +2,7 @@ name: Kindle-Dashboard erzeugen
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # alle 30 Minuten (GitHub startet oft ein paar Minuten später)
+    - cron: "*/5 * * * *"    # alle 5 Minuten (GitHub startet oft ein paar Minuten später)
   workflow_dispatch:          # manuell starten über "Run workflow"
 
 permissions:
