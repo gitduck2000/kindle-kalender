@@ -253,6 +253,10 @@ def hole_vrm(token, anlage):
         "verbrauch_w": summe(*("/Ac/Consumption/%s/Power" % l for l in phasen)),
         "netz_w": summe(*("/Ac/Grid/%s/Power" % l for l in phasen)),
         "pv_heute_kwh": None,
+        "akku_v": pfade.get("/Dc/Battery/Voltage", codes.get("bv")),
+        "akku_temp": pfade.get("/Dc/Battery/Temperature"),
+        "restzeit_s": pfade.get("/Dc/Battery/TimeToGo"),
+        "dc_w": pfade.get("/Dc/System/Power"),
     }
     try:
         mitternacht = dt.datetime.combine(dt.datetime.now(TZ).date(), dt.time.min, TZ)
@@ -287,12 +291,7 @@ def zeichne_vrm(d, vrm, y, rand):
         return y + 70
     kw, kh = (W - 2 * rand - 16) / 2, 118
     netz = vrm.get("netz_w")
-    if netz is None:
-        netz_titel = "Netz"
-    elif netz < -20:
-        netz_titel = "Einspeisung"
-    else:
-        netz_titel = "Netzbezug"
+    netz_titel = "Landstrom"
     akku = vrm.get("akku_w")
     if akku is None or abs(akku) < 20:
         akku_zeile = ""
@@ -300,13 +299,17 @@ def zeichne_vrm(d, vrm, y, rand):
         akku_zeile = "lädt " + leistung(akku)
     else:
         akku_zeile = "entlädt " + leistung(akku)
+        rest = vrm.get("restzeit_s")
+        if rest:
+            akku_zeile += f" · noch {round(rest / 3600)} h"
     soc = vrm.get("soc")
     kacheln = [
         ("Akku", "–" if soc is None else f"{round(soc)} %", akku_zeile),
         ("Solar jetzt", leistung(vrm.get("pv_w")),
          "" if vrm.get("pv_heute_kwh") is None else f"heute {vrm['pv_heute_kwh']:.1f} kWh".replace(".", ",")),
-        ("Verbrauch", leistung(vrm.get("verbrauch_w")), ""),
-        (netz_titel, leistung(netz), ""),
+        ("Verbraucher 230 V", leistung(vrm.get("verbrauch_w")),
+         "" if vrm.get("dc_w") is None else "DC " + leistung(vrm.get("dc_w"))),
+        (netz_titel, "aus" if netz is None or abs(netz) < 5 else leistung(netz), ""),
     ]
     for i, (titel, wert, zusatz) in enumerate(kacheln):
         x0 = rand + (i % 2) * (kw + 16)
@@ -322,7 +325,16 @@ def zeichne_vrm(d, vrm, y, rand):
             d.rectangle([bx, by, bx + bw, by + bh], outline=0, width=2)
             d.rectangle([bx + bw + 1, by + 6, bx + bw + 5, by + bh - 6], fill=0)
             d.rectangle([bx + 3, by + 3, bx + 3 + (bw - 6) * max(0, min(100, soc)) / 100, by + bh - 3], fill=0)
-    return y + 2 * kh + 12 + 16
+    info = []
+    if vrm.get("akku_v") is not None:
+        info.append(f"Akku {vrm['akku_v']:.1f} V".replace(".", ","))
+    if vrm.get("akku_temp") is not None:
+        info.append(f"{round(vrm['akku_temp'])} °C")
+    y += 2 * kh + 12
+    if info:
+        d.text((W / 2, y + 8), " · ".join(info), font=font(16), fill=60, anchor="ma")
+        y += 26
+    return y + 16
 
 
 # --- Zeichnen ---------------------------------------------------------------
@@ -501,8 +513,9 @@ def main():
     kalender = bool(os.environ.get("ICAL_URLS", "").split()) or os.environ.get("DEMO") == "1"
     vrm, mit_vrm = None, bool(os.environ.get("VRM_TOKEN"))
     if os.environ.get("DEMO_VRM") == "1":
-        vrm, mit_vrm = {"soc": 78, "akku_w": 1240, "pv_w": 2430, "verbrauch_w": 860, "netz_w": -330,
-                        "pv_heute_kwh": 6.4}, True
+        vrm, mit_vrm = {"soc": 80.8, "akku_w": -187, "pv_w": 0, "verbrauch_w": 211, "netz_w": None,
+                        "pv_heute_kwh": 1.3, "akku_v": 26.04, "akku_temp": 6, "restzeit_s": 286848,
+                        "dc_w": 92}, True
     elif mit_vrm:
         try:
             vrm = hole_vrm(os.environ["VRM_TOKEN"], os.environ.get("VRM_ANLAGE", "156732"))
