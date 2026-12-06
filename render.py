@@ -225,6 +225,8 @@ def hole_schlagzeilen(anzahl=3):
             titel = []
             for item in ET.fromstring(r.content).iter("item"):
                 t = (item.findtext("title") or "").strip()
+                if t.lower().startswith(("tagesschau", "tagesthemen", "nachtmagazin", "mittagsmagazin")):
+                    continue  # Sendungen, keine Schlagzeilen
                 if t and t not in titel:
                     titel.append(t)
                 if len(titel) >= anzahl:
