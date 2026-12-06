@@ -212,6 +212,65 @@ def hole_termine(urls, start, ende):
     return termine
 
 
+# --- Nachrichten (tagesschau.de) ---------------------------------------------
+
+def hole_schlagzeilen(anzahl=3):
+    """Die obersten Schlagzeilen aus dem RSS-Feed der tagesschau.de-Startseite (nur Titel)."""
+    import requests
+    import xml.etree.ElementTree as ET
+    for url in ("https://www.tagesschau.de/index~rss2.xml", "https://www.tagesschau.de/xml/rss2"):
+        try:
+            r = requests.get(url, timeout=20, headers={"User-Agent": "kindle-wandkalender"})
+            r.raise_for_status()
+            titel = []
+            for item in ET.fromstring(r.content).iter("item"):
+                t = (item.findtext("title") or "").strip()
+                if t and t not in titel:
+                    titel.append(t)
+                if len(titel) >= anzahl:
+                    break
+            if titel:
+                return titel
+        except Exception as e:
+            print("Nachrichten nicht verfuegbar:", url, e, file=sys.stderr)
+    return []
+
+
+def umbrechen(draw, text, f, breite, max_zeilen=2):
+    woerter, zeilen, zeile = text.split(), [], ""
+    for w in woerter:
+        probe = (zeile + " " + w).strip()
+        if draw.textlength(probe, font=f) <= breite:
+            zeile = probe
+        else:
+            if zeile:
+                zeilen.append(zeile)
+            zeile = w
+    if zeile:
+        zeilen.append(zeile)
+    if len(zeilen) > max_zeilen:
+        zeilen = zeilen[:max_zeilen]
+        zeilen[-1] = kuerze(draw, zeilen[-1] + " …", f, breite)
+    return zeilen
+
+
+def zeichne_nachrichten(d, titel, y, rand):
+    """Schlagzeilen als kurze Liste, gibt die neue y-Position zurueck."""
+    d.line([rand, y, W - rand, y], fill=0, width=2)
+    y += 10
+    d.text((rand, y), "tagesschau.de", font=font(14, True), fill=90)
+    y += 22
+    f = font(18, True)
+    for t in titel:
+        zeilen = umbrechen(d, t, f, W - 2 * rand - 18, max_zeilen=2)
+        d.text((rand, y + 1), "•", font=f, fill=0)
+        for z in zeilen:
+            d.text((rand + 18, y), z, font=f, fill=0)
+            y += 23
+        y += 6
+    return y + 4
+
+
 # --- Victron VRM ------------------------------------------------------------
 
 def hole_vrm(token, anlage):
@@ -290,7 +349,7 @@ def zeichne_vrm(d, vrm, y, rand):
     if not vrm:
         d.text((W / 2, y + 20), "Victron-Werte gerade nicht verfügbar", font=font(20), fill=0, anchor="ma")
         return y + 70
-    kw, kh = (W - 2 * rand - 16) / 2, 118
+    kw, kh = (W - 2 * rand - 16) / 2, 100
     netz = vrm.get("netz_w")
     if netz is None:
         netz = vrm.get("eingang_w")
@@ -319,10 +378,10 @@ def zeichne_vrm(d, vrm, y, rand):
         x0 = rand + (i % 2) * (kw + 16)
         y0 = y + (i // 2) * (kh + 12)
         d.rounded_rectangle([x0, y0, x0 + kw, y0 + kh], radius=10, outline=0, width=2)
-        d.text((x0 + 16, y0 + 12), titel, font=font(19), fill=60)
-        d.text((x0 + 16, y0 + 40), wert, font=font(42, True), fill=0)
+        d.text((x0 + 16, y0 + 10), titel, font=font(18), fill=60)
+        d.text((x0 + 16, y0 + 34), wert, font=font(38, True), fill=0)
         if zusatz:
-            d.text((x0 + 16, y0 + 90), zusatz, font=font(16), fill=60)
+            d.text((x0 + 16, y0 + 76), zusatz, font=font(16), fill=60)
         if i == 0 and soc is not None:
             # kleiner Akku mit Fuellstand
             bx, by, bw, bh = x0 + kw - 58, y0 + 14, 40, 20
@@ -351,7 +410,7 @@ def kuerze(draw, text, f, breite):
     return text + "…"
 
 
-def zeichne(jetzt, wetter, termine, ort, tage, kalender=True, vrm=None, mit_vrm=False):
+def zeichne(jetzt, wetter, termine, ort, tage, kalender=True, vrm=None, mit_vrm=False, nachrichten=None):
     img = Image.new("L", (W, H), 255)
     d = ImageDraw.Draw(img)
     rand = 28
@@ -371,6 +430,8 @@ def zeichne(jetzt, wetter, termine, ort, tage, kalender=True, vrm=None, mit_vrm=
         d.text((W - rand, 130), f"{text} · {ort}", font=font(17), fill=60, anchor="ra")
 
     y = 168
+    if nachrichten:
+        y = zeichne_nachrichten(d, nachrichten, y, rand)
     if mit_vrm:
         y = zeichne_vrm(d, vrm, y, rand)
         if not kalender:
@@ -450,14 +511,28 @@ def zeichne_wochenwetter(d, wetter, y, rand, max_tage=7):
     if not wetter:
         d.text((W / 2, y + 60), "Wetter gerade nicht verfügbar", font=font(22), fill=0, anchor="ma")
         return
+    platz = H - 50 - y - 10
+    if platz < 3 * 58:
+        # wenig Platz: drei Tage nebeneinander
+        spalten = wetter["tage"][1:4]
+        sw = (W - 2 * rand) / len(spalten)
+        for i, t in enumerate(spalten):
+            cx = rand + sw * i + sw / 2
+            d.text((cx, y + 8), WT_KURZ[t["datum"].weekday()], font=font(19, True), fill=0, anchor="ma")
+            zeichne_symbol(d, wetter_art(t["code"])[0], cx, y + 54, 46)
+            d.text((cx, y + 84), f"{round(t['min'])}° / {round(t['max'])}°", font=font(18), fill=0, anchor="ma")
+            if t["regen"] is not None and t["regen"] >= 20:
+                d.text((cx, y + 106), f"Regen {t['regen']} %", font=font(14), fill=80, anchor="ma")
+        return
+    max_tage = max(1, min(max_tage, platz // 58))
     tage = wetter["tage"][1:1 + max_tage]
-    zeile = min(84, (H - 50 - y - 10) // max(1, len(tage)))
+    zeile = min(84, platz // max(1, len(tage)))
     y += 8
     for t in tage:
         mitte = y + zeile / 2
         d.text((rand, mitte), WOCHENTAGE[t["datum"].weekday()], font=font(24, True), fill=0, anchor="lm")
         d.text((rand, mitte + 22), f"{t['datum'].day}.{t['datum'].month}.", font=font(15), fill=90, anchor="lm")
-        zeichne_symbol(d, wetter_art(t["code"])[0], 270, mitte, 58)
+        zeichne_symbol(d, wetter_art(t["code"])[0], 270, mitte, min(58, zeile - 6))
         d.text((W - rand, mitte - 8), f"{round(t['min'])}° / {round(t['max'])}°", font=font(26, True), fill=0, anchor="rm")
         if t["regen"] is not None and t["regen"] >= 20:
             d.text((W - rand, mitte + 20), f"Regen {t['regen']} %", font=font(16), fill=80, anchor="rm")
@@ -526,7 +601,14 @@ def main():
             print("VRM-Werte:", vrm)
         except Exception as e:
             print("VRM nicht verfuegbar:", e, file=sys.stderr)
-    img = zeichne(jetzt, wetter, termine, ort, tage, kalender, vrm, mit_vrm)
+    nachrichten = None
+    if os.environ.get("DEMO_NEWS") == "1":
+        nachrichten = ["Bundestag beschließt Haushalt für das kommende Jahr nach langer Debatte",
+                       "Wintereinbruch: Glätte und Schnee im Norden erwartet",
+                       "EU-Gipfel berät über neue Energiepartnerschaften"]
+    elif os.environ.get("NACHRICHTEN", "1") != "0":
+        nachrichten = hole_schlagzeilen(int(os.environ.get("NACHRICHTEN_ANZAHL", "3")))
+    img = zeichne(jetzt, wetter, termine, ort, tage, kalender, vrm, mit_vrm, nachrichten)
     os.makedirs(os.path.dirname(ausgabe) or ".", exist_ok=True)
     img.save(ausgabe, optimize=True)
     print("gespeichert:", ausgabe)
