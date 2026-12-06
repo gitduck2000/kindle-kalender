@@ -212,6 +212,119 @@ def hole_termine(urls, start, ende):
     return termine
 
 
+# --- Victron VRM ------------------------------------------------------------
+
+def hole_vrm(token, anlage):
+    """Aktuelle Werte der Victron-Anlage ueber die VRM-Schnittstelle (nur lesen)."""
+    import requests
+    kopf = {"X-Authorization": "Token " + token}
+    basis = "https://vrmapi.victronenergy.com/v2/installations/" + str(anlage)
+    r = requests.get(basis + "/diagnostics", params={"count": 1000}, headers=kopf, timeout=30)
+    r.raise_for_status()
+    pfade, codes = {}, {}
+    for rec in r.json().get("records", []):
+        wert = rec.get("rawValue")
+        try:
+            wert = float(wert)
+        except (TypeError, ValueError):
+            continue
+        if rec.get("dbusPath"):
+            pfade.setdefault(rec["dbusPath"], wert)
+        if rec.get("code"):
+            codes.setdefault(rec["code"], wert)
+    if os.environ.get("VRM_DEBUG") == "1":
+        print("VRM-Pfade:", sorted(pfade)[:200])
+        print("VRM-Codes:", sorted(codes)[:200])
+
+    def summe(*namen):
+        werte = [pfade[n] for n in namen if n in pfade]
+        return sum(werte) if werte else None
+
+    phasen = ("L1", "L2", "L3")
+    pv = [summe("/Dc/Pv/Power"),
+          summe(*("/Ac/PvOnOutput/%s/Power" % l for l in phasen)),
+          summe(*("/Ac/PvOnGrid/%s/Power" % l for l in phasen)),
+          summe(*("/Ac/PvOnGenset/%s/Power" % l for l in phasen))]
+    pv = [w for w in pv if w is not None]
+    werte = {
+        "soc": pfade.get("/Dc/Battery/Soc", codes.get("bs")),
+        "akku_w": pfade.get("/Dc/Battery/Power"),
+        "pv_w": sum(pv) if pv else codes.get("Pdc"),
+        "verbrauch_w": summe(*("/Ac/Consumption/%s/Power" % l for l in phasen)),
+        "netz_w": summe(*("/Ac/Grid/%s/Power" % l for l in phasen)),
+        "pv_heute_kwh": None,
+    }
+    try:
+        mitternacht = dt.datetime.combine(dt.datetime.now(TZ).date(), dt.time.min, TZ)
+        r = requests.get(basis + "/stats", headers=kopf, timeout=30,
+                         params={"type": "kwh", "interval": "days",
+                                 "start": int(mitternacht.timestamp()), "end": int(dt.datetime.now(TZ).timestamp())})
+        r.raise_for_status()
+        summen = r.json().get("totals", {}) or {}
+        teile = [summen.get(k) for k in ("Pb", "Pc", "Pg")]
+        teile = [float(t) for t in teile if isinstance(t, (int, float))]
+        werte["pv_heute_kwh"] = sum(teile) if teile else None
+    except Exception as e:
+        print("VRM-Tagesertrag nicht verfuegbar:", e, file=sys.stderr)
+    return werte
+
+
+def leistung(w):
+    if w is None:
+        return "–"
+    w = abs(w)
+    if w >= 1000:
+        return f"{w / 1000:.1f} kW".replace(".", ",")
+    return f"{round(w)} W"
+
+
+def zeichne_vrm(d, vrm, y, rand):
+    """Kacheln mit den Victron-Werten, gibt die neue y-Position zurueck."""
+    d.line([rand, y, W - rand, y], fill=0, width=2)
+    y += 14
+    if not vrm:
+        d.text((W / 2, y + 20), "Victron-Werte gerade nicht verfügbar", font=font(20), fill=0, anchor="ma")
+        return y + 70
+    kw, kh = (W - 2 * rand - 16) / 2, 118
+    netz = vrm.get("netz_w")
+    if netz is None:
+        netz_titel = "Netz"
+    elif netz < -20:
+        netz_titel = "Einspeisung"
+    else:
+        netz_titel = "Netzbezug"
+    akku = vrm.get("akku_w")
+    if akku is None or abs(akku) < 20:
+        akku_zeile = ""
+    elif akku > 0:
+        akku_zeile = "lädt " + leistung(akku)
+    else:
+        akku_zeile = "entlädt " + leistung(akku)
+    soc = vrm.get("soc")
+    kacheln = [
+        ("Akku", "–" if soc is None else f"{round(soc)} %", akku_zeile),
+        ("Solar jetzt", leistung(vrm.get("pv_w")),
+         "" if vrm.get("pv_heute_kwh") is None else f"heute {vrm['pv_heute_kwh']:.1f} kWh".replace(".", ",")),
+        ("Verbrauch", leistung(vrm.get("verbrauch_w")), ""),
+        (netz_titel, leistung(netz), ""),
+    ]
+    for i, (titel, wert, zusatz) in enumerate(kacheln):
+        x0 = rand + (i % 2) * (kw + 16)
+        y0 = y + (i // 2) * (kh + 12)
+        d.rounded_rectangle([x0, y0, x0 + kw, y0 + kh], radius=10, outline=0, width=2)
+        d.text((x0 + 16, y0 + 12), titel, font=font(19), fill=60)
+        d.text((x0 + 16, y0 + 40), wert, font=font(42, True), fill=0)
+        if zusatz:
+            d.text((x0 + 16, y0 + 90), zusatz, font=font(16), fill=60)
+        if i == 0 and soc is not None:
+            # kleiner Akku mit Fuellstand
+            bx, by, bw, bh = x0 + kw - 58, y0 + 14, 40, 20
+            d.rectangle([bx, by, bx + bw, by + bh], outline=0, width=2)
+            d.rectangle([bx + bw + 1, by + 6, bx + bw + 5, by + bh - 6], fill=0)
+            d.rectangle([bx + 3, by + 3, bx + 3 + (bw - 6) * max(0, min(100, soc)) / 100, by + bh - 3], fill=0)
+    return y + 2 * kh + 12 + 16
+
+
 # --- Zeichnen ---------------------------------------------------------------
 
 def kuerze(draw, text, f, breite):
@@ -222,7 +335,7 @@ def kuerze(draw, text, f, breite):
     return text + "…"
 
 
-def zeichne(jetzt, wetter, termine, ort, tage, kalender=True):
+def zeichne(jetzt, wetter, termine, ort, tage, kalender=True, vrm=None, mit_vrm=False):
     img = Image.new("L", (W, H), 255)
     d = ImageDraw.Draw(img)
     rand = 28
@@ -242,6 +355,13 @@ def zeichne(jetzt, wetter, termine, ort, tage, kalender=True):
         d.text((W - rand, 130), f"{text} · {ort}", font=font(17), fill=60, anchor="ra")
 
     y = 168
+    if mit_vrm:
+        y = zeichne_vrm(d, vrm, y, rand)
+        if not kalender:
+            zeichne_wochenwetter(d, wetter, y, rand, max_tage=4)
+            d.text((W / 2, H - 16), f"Aktualisiert {jetzt.strftime('%d.%m. %H:%M')}", font=font(13), fill=110, anchor="ms")
+            return img
+        tage = 3
     if not kalender:
         zeichne_wochenwetter(d, wetter, y, rand)
         d.text((W / 2, H - 16), f"Aktualisiert {jetzt.strftime('%d.%m. %H:%M')}", font=font(13), fill=110, anchor="ms")
@@ -249,7 +369,7 @@ def zeichne(jetzt, wetter, termine, ort, tage, kalender=True):
 
     # Vorschau naechste Tage
     d.line([rand, y, W - rand, y], fill=0, width=2)
-    if wetter:
+    if wetter and not mit_vrm:
         spalten = wetter["tage"][1:4]
         sw = (W - 2 * rand) / len(spalten)
         for i, t in enumerate(spalten):
@@ -308,13 +428,13 @@ def zeichne(jetzt, wetter, termine, ort, tage, kalender=True):
     return img
 
 
-def zeichne_wochenwetter(d, wetter, y, rand):
+def zeichne_wochenwetter(d, wetter, y, rand, max_tage=7):
     """Ohne Kalender: Wetter fuer die naechsten 7 Tage als Liste."""
     d.line([rand, y, W - rand, y], fill=0, width=2)
     if not wetter:
         d.text((W / 2, y + 60), "Wetter gerade nicht verfügbar", font=font(22), fill=0, anchor="ma")
         return
-    tage = wetter["tage"][1:8]
+    tage = wetter["tage"][1:1 + max_tage]
     zeile = min(84, (H - 50 - y - 10) // max(1, len(tage)))
     y += 8
     for t in tage:
@@ -379,7 +499,17 @@ def main():
         termine = hole_termine(urls, start, start + dt.timedelta(days=tage)) if urls else []
 
     kalender = bool(os.environ.get("ICAL_URLS", "").split()) or os.environ.get("DEMO") == "1"
-    img = zeichne(jetzt, wetter, termine, ort, tage, kalender)
+    vrm, mit_vrm = None, bool(os.environ.get("VRM_TOKEN"))
+    if os.environ.get("DEMO_VRM") == "1":
+        vrm, mit_vrm = {"soc": 78, "akku_w": 1240, "pv_w": 2430, "verbrauch_w": 860, "netz_w": -330,
+                        "pv_heute_kwh": 6.4}, True
+    elif mit_vrm:
+        try:
+            vrm = hole_vrm(os.environ["VRM_TOKEN"], os.environ.get("VRM_ANLAGE", "156732"))
+            print("VRM-Werte:", vrm)
+        except Exception as e:
+            print("VRM nicht verfuegbar:", e, file=sys.stderr)
+    img = zeichne(jetzt, wetter, termine, ort, tage, kalender, vrm, mit_vrm)
     os.makedirs(os.path.dirname(ausgabe) or ".", exist_ok=True)
     img.save(ausgabe, optimize=True)
     print("gespeichert:", ausgabe)
