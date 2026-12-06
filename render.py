@@ -1,0 +1,339 @@
+"""Erzeugt ein 600x800 Graustufen-PNG mit Kalender und Wetter fuer einen Kindle 4.
+
+Einstellungen ueber Umgebungsvariablen:
+  ICAL_URLS      ein oder mehrere iCloud-Kalenderlinks (webcal:// oder https://), durch Leerzeichen/Zeilen getrennt
+  ORT            Anzeigename des Orts, z. B. "Berlin"
+  LAT, LON       Koordinaten fuer das Wetter
+  TAGE           wie viele Tage Termine angezeigt werden (Standard 7)
+  AUSGABE        Pfad der Bilddatei (Standard out/dashboard.png)
+  DEMO=1         ohne Internet mit Beispieldaten zeichnen
+"""
+import datetime as dt
+import os
+import sys
+from zoneinfo import ZoneInfo
+
+from PIL import Image, ImageDraw, ImageFont
+
+TZ = ZoneInfo("Europe/Berlin")
+W, H = 600, 800
+FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+
+WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+WT_KURZ = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli",
+          "August", "September", "Oktober", "November", "Dezember"]
+
+
+def font(size, bold=False):
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    return ImageFont.truetype(os.path.join(FONT_DIR, name), size)
+
+
+# --- Wetter -----------------------------------------------------------------
+
+def wetter_art(code):
+    """WMO-Code -> (Symbolart, deutscher Text)."""
+    if code == 0:
+        return "sonne", "Sonnig"
+    if code in (1, 2):
+        return "wolke_sonne", "Heiter bis wolkig"
+    if code == 3:
+        return "wolke", "Bedeckt"
+    if code in (45, 48):
+        return "nebel", "Nebel"
+    if code in (51, 53, 55, 56, 57):
+        return "regen", "Nieselregen"
+    if code in (61, 63, 65, 66, 67, 80, 81, 82):
+        return "regen", "Regen"
+    if code in (71, 73, 75, 77, 85, 86):
+        return "schnee", "Schnee"
+    if code in (95, 96, 99):
+        return "gewitter", "Gewitter"
+    return "wolke", "Wechselhaft"
+
+
+def hole_wetter(lat, lon):
+    import requests
+    r = requests.get(
+        "https://api.open-meteo.com/v1/forecast",
+        params={
+            "latitude": lat, "longitude": lon,
+            "current": "temperature_2m,weather_code",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "timezone": "Europe/Berlin", "forecast_days": 8,
+        },
+        timeout=20,
+    )
+    r.raise_for_status()
+    d = r.json()
+    tage = []
+    for i, datum in enumerate(d["daily"]["time"]):
+        tage.append({
+            "datum": dt.date.fromisoformat(datum),
+            "code": d["daily"]["weather_code"][i],
+            "max": d["daily"]["temperature_2m_max"][i],
+            "min": d["daily"]["temperature_2m_min"][i],
+            "regen": d["daily"]["precipitation_probability_max"][i],
+        })
+    return {"temp": d["current"]["temperature_2m"], "code": d["current"]["weather_code"], "tage": tage}
+
+
+def zeichne_symbol(draw, art, cx, cy, s):
+    """Einfaches Wettersymbol, s = Groesse in Pixel."""
+    def sonne(x, y, r):
+        draw.ellipse([x - r, y - r, x + r, y + r], outline=0, width=max(2, s // 20))
+        import math
+        for k in range(8):
+            a = k * math.pi / 4
+            draw.line([x + math.cos(a) * r * 1.4, y + math.sin(a) * r * 1.4,
+                       x + math.cos(a) * r * 1.9, y + math.sin(a) * r * 1.9], fill=0, width=max(2, s // 20))
+
+    def wolke(x, y, w):
+        # Umriss-Technik: erst schwarze Form, dann etwas kleinere weisse Form darauf
+        lw = max(2, s // 20)
+        teile = [(x - w * 0.24, y + w * 0.04, w * 0.18), (x + w * 0.02, y - w * 0.06, w * 0.25),
+                 (x + w * 0.27, y + w * 0.06, w * 0.16)]
+        boden = y + w * 0.22
+        for farbe, d in ((0, 0), (255, lw)):
+            for bx, by, br in teile:
+                r = br - d
+                draw.ellipse([bx - r, by - r, bx + r, by + r], fill=farbe)
+            draw.rectangle([x - w * 0.24, y + w * 0.04, x + w * 0.27, boden - d], fill=farbe)
+            draw.rounded_rectangle([x - w * 0.42 + d, y + w * 0.0, x + w * 0.43 - d, boden - d],
+                                   radius=w * 0.11, fill=farbe)
+
+    if art == "sonne":
+        sonne(cx, cy, s * 0.25)
+    elif art == "wolke_sonne":
+        sonne(cx - s * 0.12, cy - s * 0.12, s * 0.17)
+        wolke(cx + s * 0.05, cy + s * 0.08, s * 0.75)
+    elif art == "nebel":
+        for k in range(4):
+            y = cy - s * 0.2 + k * s * 0.13
+            draw.line([cx - s * 0.35, y, cx + s * 0.35, y], fill=0, width=max(2, s // 18))
+    else:
+        wolke(cx, cy - s * 0.08, s * 0.85)
+        lw = max(2, s // 22)
+        if art == "regen":
+            for k in (-1, 0, 1):
+                x = cx + k * s * 0.18
+                draw.line([x, cy + s * 0.22, x - s * 0.06, cy + s * 0.38], fill=0, width=lw)
+        elif art == "schnee":
+            for k in (-1, 0, 1):
+                x, y = cx + k * s * 0.18, cy + s * 0.3
+                r = s * 0.05
+                draw.line([x - r, y, x + r, y], fill=0, width=lw)
+                draw.line([x, y - r, x, y + r], fill=0, width=lw)
+        elif art == "gewitter":
+            draw.line([cx + s * 0.04, cy + s * 0.18, cx - s * 0.06, cy + s * 0.32,
+                       cx + s * 0.04, cy + s * 0.32, cx - s * 0.08, cy + s * 0.46], fill=0, width=lw)
+
+
+# --- Kalender ---------------------------------------------------------------
+
+def hole_termine(urls, start, ende):
+    import icalendar
+    import recurring_ical_events
+    import requests
+    termine = []
+    for url in urls:
+        url = url.strip()
+        if not url:
+            continue
+        if url.startswith("webcal://"):
+            url = "https://" + url[len("webcal://"):]
+        r = requests.get(url, timeout=30)
+        r.raise_for_status()
+        cal = icalendar.Calendar.from_ical(r.content)
+        for ev in recurring_ical_events.of(cal).between(start, ende):
+            a = ev.get("DTSTART").dt
+            e = ev.get("DTEND").dt if ev.get("DTEND") else None
+            ganztag = not isinstance(a, dt.datetime)
+            if ganztag:
+                e = e or a + dt.timedelta(days=1)
+                tag = a
+                while tag < e:
+                    if start.date() <= tag < ende.date():
+                        termine.append({"tag": tag, "zeit": None, "titel": str(ev.get("SUMMARY", "Termin"))})
+                    tag += dt.timedelta(days=1)
+            else:
+                if a.tzinfo is None:
+                    a = a.replace(tzinfo=TZ)
+                a = a.astimezone(TZ)
+                termine.append({"tag": a.date(), "zeit": a, "titel": str(ev.get("SUMMARY", "Termin"))})
+    termine.sort(key=lambda t: (t["tag"], t["zeit"] is not None, t["zeit"] or dt.datetime.min.replace(tzinfo=TZ), t["titel"]))
+    return termine
+
+
+# --- Zeichnen ---------------------------------------------------------------
+
+def kuerze(draw, text, f, breite):
+    if draw.textlength(text, font=f) <= breite:
+        return text
+    while text and draw.textlength(text + "…", font=f) > breite:
+        text = text[:-1]
+    return text + "…"
+
+
+def zeichne(jetzt, wetter, termine, ort, tage, kalender=True):
+    img = Image.new("L", (W, H), 255)
+    d = ImageDraw.Draw(img)
+    rand = 28
+
+    # Kopf: Datum
+    d.text((rand, 22), WOCHENTAGE[jetzt.weekday()], font=font(30), fill=0)
+    d.text((rand, 58), f"{jetzt.day}. {MONATE[jetzt.month - 1]}", font=font(40, True), fill=0)
+
+    # Wetter rechts oben
+    if wetter:
+        art, text = wetter_art(wetter["code"])
+        zeichne_symbol(d, art, W - 200, 70, 80)
+        temp = f"{round(wetter['temp'])}°"
+        d.text((W - rand, 40), temp, font=font(54, True), fill=0, anchor="ra")
+        heute = wetter["tage"][0]
+        d.text((W - rand, 104), f"{round(heute['min'])}° / {round(heute['max'])}°", font=font(20), fill=60, anchor="ra")
+        d.text((W - rand, 130), f"{text} · {ort}", font=font(17), fill=60, anchor="ra")
+
+    y = 168
+    if not kalender:
+        zeichne_wochenwetter(d, wetter, y, rand)
+        d.text((W / 2, H - 16), f"Aktualisiert {jetzt.strftime('%d.%m. %H:%M')}", font=font(13), fill=110, anchor="ms")
+        return img
+
+    # Vorschau naechste Tage
+    d.line([rand, y, W - rand, y], fill=0, width=2)
+    if wetter:
+        spalten = wetter["tage"][1:4]
+        sw = (W - 2 * rand) / len(spalten)
+        for i, t in enumerate(spalten):
+            cx = rand + sw * i + sw / 2
+            d.text((cx, y + 12), WT_KURZ[t["datum"].weekday()], font=font(20, True), fill=0, anchor="ma")
+            zeichne_symbol(d, wetter_art(t["code"])[0], cx, y + 70, 54)
+            d.text((cx, y + 104), f"{round(t['min'])}° / {round(t['max'])}°", font=font(18), fill=0, anchor="ma")
+            if t["regen"] is not None and t["regen"] >= 20:
+                d.text((cx, y + 128), f"Regen {t['regen']} %", font=font(15), fill=80, anchor="ma")
+        y += 156
+        d.line([rand, y, W - rand, y], fill=0, width=2)
+
+    # Termine
+    y += 14
+    unten = H - 40
+    heute = jetzt.date()
+    nach_tag = {}
+    for t in termine:
+        nach_tag.setdefault(t["tag"], []).append(t)
+    f_tag, f_zeit, f_titel = font(21, True), font(20), font(20)
+    zeilen_h = 29
+    for i in range(tage):
+        tag = heute + dt.timedelta(days=i)
+        liste = nach_tag.get(tag, [])
+        if not liste and i > 1:
+            continue
+        if y + 34 > unten:
+            break
+        if i == 0:
+            kopf = "Heute"
+        elif i == 1:
+            kopf = "Morgen"
+        else:
+            kopf = f"{WOCHENTAGE[tag.weekday()]}, {tag.day}.{tag.month}."
+        d.text((rand, y), kopf, font=f_tag, fill=0)
+        y += 32
+        if not liste:
+            d.text((rand + 16, y), "keine Termine", font=f_titel, fill=110)
+            y += zeilen_h + 6
+            continue
+        for t in liste:
+            if y + zeilen_h > unten:
+                d.text((rand + 16, y - 4), "…", font=f_titel, fill=0)
+                break
+            if t["zeit"]:
+                d.text((rand + 16, y), t["zeit"].strftime("%H:%M"), font=f_zeit, fill=0)
+            else:
+                d.rectangle([rand + 16, y + 4, rand + 76, y + 22], outline=0, width=2)
+                d.text((rand + 46, y + 13), "ganztags", font=font(11, True), fill=0, anchor="mm")
+            d.text((rand + 96, y), kuerze(d, t["titel"], f_titel, W - rand - 96 - rand), font=f_titel, fill=0)
+            y += zeilen_h
+        y += 8
+
+    # Fusszeile
+    d.text((W / 2, H - 16), f"Aktualisiert {jetzt.strftime('%d.%m. %H:%M')}", font=font(13), fill=110, anchor="ms")
+    return img
+
+
+def zeichne_wochenwetter(d, wetter, y, rand):
+    """Ohne Kalender: Wetter fuer die naechsten 7 Tage als Liste."""
+    d.line([rand, y, W - rand, y], fill=0, width=2)
+    if not wetter:
+        d.text((W / 2, y + 60), "Wetter gerade nicht verfügbar", font=font(22), fill=0, anchor="ma")
+        return
+    tage = wetter["tage"][1:8]
+    zeile = min(84, (H - 50 - y - 10) // max(1, len(tage)))
+    y += 8
+    for t in tage:
+        mitte = y + zeile / 2
+        d.text((rand, mitte), WOCHENTAGE[t["datum"].weekday()], font=font(24, True), fill=0, anchor="lm")
+        d.text((rand, mitte + 22), f"{t['datum'].day}.{t['datum'].month}.", font=font(15), fill=90, anchor="lm")
+        zeichne_symbol(d, wetter_art(t["code"])[0], 270, mitte, 58)
+        d.text((W - rand, mitte - 8), f"{round(t['min'])}° / {round(t['max'])}°", font=font(26, True), fill=0, anchor="rm")
+        if t["regen"] is not None and t["regen"] >= 20:
+            d.text((W - rand, mitte + 20), f"Regen {t['regen']} %", font=font(16), fill=80, anchor="rm")
+        y += zeile
+        d.line([rand, y, W - rand, y], fill=180, width=1)
+
+
+def demo_daten(jetzt):
+    h = jetzt.date()
+    wetter = {"temp": 3.4, "code": 2, "tage": [
+        {"datum": h, "code": 2, "min": -1, "max": 5, "regen": 10},
+        {"datum": h + dt.timedelta(1), "code": 61, "min": 1, "max": 6, "regen": 70},
+        {"datum": h + dt.timedelta(2), "code": 3, "min": 0, "max": 4, "regen": 20},
+        {"datum": h + dt.timedelta(3), "code": 71, "min": -3, "max": 1, "regen": 60},
+        {"datum": h + dt.timedelta(4), "code": 0, "min": -4, "max": 2, "regen": 0},
+        {"datum": h + dt.timedelta(5), "code": 45, "min": -2, "max": 3, "regen": 10},
+        {"datum": h + dt.timedelta(6), "code": 95, "min": 2, "max": 8, "regen": 80},
+        {"datum": h + dt.timedelta(7), "code": 1, "min": 1, "max": 7, "regen": 30},
+    ]}
+
+    def z(tag, std, minute=0):
+        return dt.datetime.combine(h + dt.timedelta(tag), dt.time(std, minute), TZ)
+    termine = [
+        {"tag": h, "zeit": None, "titel": "Weihnachtsmarkt mit den Kindern"},
+        {"tag": h, "zeit": z(0, 10, 30), "titel": "Bäcker – Stollen abholen"},
+        {"tag": h, "zeit": z(0, 15), "titel": "Kaffee bei Oma"},
+        {"tag": h + dt.timedelta(1), "zeit": z(1, 11), "titel": "Nikolaus-Brunch"},
+        {"tag": h + dt.timedelta(3), "zeit": z(3, 8, 15), "titel": "Zahnarzt"},
+        {"tag": h + dt.timedelta(3), "zeit": z(3, 18, 30), "titel": "Elternabend Schule"},
+        {"tag": h + dt.timedelta(5), "zeit": z(5, 19), "titel": "Chorprobe"},
+    ]
+    return wetter, termine
+
+
+def main():
+    jetzt = dt.datetime.now(TZ)
+    ort = os.environ.get("ORT", "Berlin")
+    tage = int(os.environ.get("TAGE", "7"))
+    ausgabe = os.environ.get("AUSGABE", "out/dashboard.png")
+
+    if os.environ.get("DEMO") == "1":
+        wetter, termine = demo_daten(jetzt)
+    else:
+        wetter = None
+        try:
+            wetter = hole_wetter(os.environ.get("LAT", "52.52"), os.environ.get("LON", "13.40"))
+        except Exception as e:  # Wetter darf fehlen, Kalender trotzdem zeigen
+            print("Wetter nicht verfuegbar:", e, file=sys.stderr)
+        start = dt.datetime.combine(jetzt.date(), dt.time.min, TZ)
+        urls = os.environ.get("ICAL_URLS", "").split()
+        termine = hole_termine(urls, start, start + dt.timedelta(days=tage)) if urls else []
+
+    kalender = bool(os.environ.get("ICAL_URLS", "").split()) or os.environ.get("DEMO") == "1"
+    img = zeichne(jetzt, wetter, termine, ort, tage, kalender)
+    os.makedirs(os.path.dirname(ausgabe) or ".", exist_ok=True)
+    img.save(ausgabe, optimize=True)
+    print("gespeichert:", ausgabe)
+
+
+if __name__ == "__main__":
+    main()
