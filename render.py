@@ -214,20 +214,29 @@ def hole_termine(urls, start, ende):
 
 # --- Nachrichten (tagesschau.de) ---------------------------------------------
 
-def hole_schlagzeilen(anzahl=3):
-    """Die obersten Schlagzeilen aus dem RSS-Feed der tagesschau.de-Startseite (nur Titel)."""
+NACHRICHTEN_QUELLEN = [
+    ("tagesschau", ["https://www.tagesschau.de/index~rss2.xml", "https://www.tagesschau.de/xml/rss2"]),
+    ("DLF", ["https://www.deutschlandfunk.de/die-nachrichten.353.de.rss",
+             "https://www.deutschlandfunk.de/nachrichten-100.rss"]),
+    ("ZEIT", ["https://newsfeed.zeit.de/index"]),
+]
+SENDUNGEN = ("tagesschau", "tagesthemen", "nachtmagazin", "mittagsmagazin", "podcast", "was jetzt?")
+
+
+def hole_feed(urls, anzahl):
+    """Titel aus dem ersten erreichbaren RSS-Feed der Liste."""
     import requests
     import xml.etree.ElementTree as ET
-    for url in ("https://www.tagesschau.de/index~rss2.xml", "https://www.tagesschau.de/xml/rss2"):
+    for url in urls:
         try:
             r = requests.get(url, timeout=20, headers={"User-Agent": "kindle-wandkalender"})
             r.raise_for_status()
             titel = []
             for item in ET.fromstring(r.content).iter("item"):
-                t = (item.findtext("title") or "").strip()
-                if t.lower().startswith(("tagesschau", "tagesthemen", "nachtmagazin", "mittagsmagazin")):
-                    continue  # Sendungen, keine Schlagzeilen
-                if t and t not in titel:
+                t = " ".join((item.findtext("title") or "").split())
+                if not t or t.lower().startswith(SENDUNGEN):
+                    continue  # Sendungen und Podcasts, keine Schlagzeilen
+                if t not in titel:
                     titel.append(t)
                 if len(titel) >= anzahl:
                     break
@@ -236,6 +245,23 @@ def hole_schlagzeilen(anzahl=3):
         except Exception as e:
             print("Nachrichten nicht verfuegbar:", url, e, file=sys.stderr)
     return []
+
+
+def hole_schlagzeilen(anzahl=3):
+    """Je eine Schlagzeile pro Quelle (tagesschau, Deutschlandfunk, ZEIT), Luecken aus den anderen auffuellen."""
+    vorrat = [(name, hole_feed(urls, anzahl)) for name, urls in NACHRICHTEN_QUELLEN]
+    ergebnis, gesehen = [], set()
+    for runde in range(anzahl):
+        for name, titel in vorrat:
+            if len(ergebnis) >= anzahl:
+                break
+            if runde < len(titel) and titel[runde].lower() not in gesehen:
+                if runde == 0 or len(ergebnis) < anzahl:
+                    ergebnis.append((name, titel[runde]))
+                    gesehen.add(titel[runde].lower())
+        if len(ergebnis) >= anzahl:
+            break
+    return ergebnis
 
 
 def umbrechen(draw, text, f, breite, max_zeilen=2):
@@ -257,20 +283,20 @@ def umbrechen(draw, text, f, breite, max_zeilen=2):
 
 
 def zeichne_nachrichten(d, titel, y, rand):
-    """Schlagzeilen als kurze Liste, gibt die neue y-Position zurueck."""
+    """Schlagzeilen mit Quellenkuerzel, gibt die neue y-Position zurueck."""
     d.line([rand, y, W - rand, y], fill=0, width=2)
-    y += 10
-    d.text((rand, y), "tagesschau.de", font=font(14, True), fill=90)
-    y += 22
+    y += 12
     f = font(18, True)
-    for t in titel:
-        zeilen = umbrechen(d, t, f, W - 2 * rand - 18, max_zeilen=2)
-        d.text((rand, y + 1), "•", font=f, fill=0)
+    f_quelle = font(12, True)
+    einzug = 96
+    for quelle, t in titel:
+        d.text((rand, y + 4), quelle, font=f_quelle, fill=90)
+        zeilen = umbrechen(d, t, f, W - 2 * rand - einzug, max_zeilen=2)
         for z in zeilen:
-            d.text((rand + 18, y), z, font=f, fill=0)
+            d.text((rand + einzug, y), z, font=f, fill=0)
             y += 23
-        y += 6
-    return y + 4
+        y += 7
+    return y + 3
 
 
 # --- Victron VRM ------------------------------------------------------------
@@ -605,9 +631,9 @@ def main():
             print("VRM nicht verfuegbar:", e, file=sys.stderr)
     nachrichten = None
     if os.environ.get("DEMO_NEWS") == "1":
-        nachrichten = ["Bundestag beschließt Haushalt für das kommende Jahr nach langer Debatte",
-                       "Wintereinbruch: Glätte und Schnee im Norden erwartet",
-                       "EU-Gipfel berät über neue Energiepartnerschaften"]
+        nachrichten = [("tagesschau", "Bundestag beschließt Haushalt für das kommende Jahr nach langer Debatte"),
+                       ("DLF", "Wintereinbruch: Glätte und Schnee im Norden erwartet"),
+                       ("ZEIT", "EU-Gipfel berät über neue Energiepartnerschaften")]
     elif os.environ.get("NACHRICHTEN", "1") != "0":
         nachrichten = hole_schlagzeilen(int(os.environ.get("NACHRICHTEN_ANZAHL", "3")))
     img = zeichne(jetzt, wetter, termine, ort, tage, kalender, vrm, mit_vrm, nachrichten)
