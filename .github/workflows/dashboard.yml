@@ -2,7 +2,7 @@ name: Kindle-Dashboard erzeugen
 
 on:
   schedule:
-    - cron: "*/5 * * * *"    # alle 5 Minuten (GitHub startet oft ein paar Minuten später)
+    - cron: "*/15 * * * *"   # alle 15 Minuten (GitHub startet oft später)
   workflow_dispatch:          # manuell starten über "Run workflow"
 
 permissions:
@@ -12,13 +12,11 @@ permissions:
 
 concurrency:
   group: dashboard
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   bauen:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
     steps:
       - uses: actions/checkout@v4
 
@@ -48,8 +46,6 @@ jobs:
         with:
           path: site
 
-      - uses: actions/deploy-pages@v4
-
       # GitHub pausiert zeitgesteuerte Abläufe nach 60 Tagen ohne Aktivität.
       # Einmal pro Woche (sonntags nachts) ein kleines Lebenszeichen speichern.
       - name: Lebenszeichen
@@ -62,3 +58,11 @@ jobs:
             git add lebenszeichen.txt
             git commit -m "Lebenszeichen" && git push || true
           fi
+
+  veroeffentlichen:
+    needs: bauen
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/deploy-pages@v4
