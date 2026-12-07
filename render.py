@@ -440,6 +440,39 @@ def zeichne_vrm(d, vrm, y, rand):
     return y + 16
 
 
+def zeichne_vrm_zeile(d, vrm, y, rand):
+    """Victron-Werte kompakt in einer Zeile, gibt die neue y-Position zurueck."""
+    d.line([rand, y, W - rand, y], fill=0, width=2)
+    y += 10
+    if not vrm:
+        d.text((rand, y), "Victron-Werte gerade nicht verfügbar", font=font(16), fill=60)
+        return y + 30
+    soc = vrm.get("soc")
+    akku = vrm.get("akku_w")
+    akku_wert = "–" if soc is None else f"{round(soc)} %"
+    if akku is not None and abs(akku) >= 20:
+        akku_wert += (" +" if akku > 0 else " −") + leistung(akku)
+    netz = vrm.get("netz_w")
+    if netz is None:
+        netz = vrm.get("eingang_w")
+    teile = [("Akku", akku_wert), ("Solar", leistung(vrm.get("pv_w"))),
+             ("Last", leistung(vrm.get("verbrauch_w"))),
+             ("Land", "aus" if netz is None or abs(netz) < 5 else leistung(netz))]
+    for groesse in (18, 17, 16, 15, 14):
+        f_l, f_w = font(groesse - 3), font(groesse, True)
+        breite = sum(d.textlength(l + " ", font=f_l) + d.textlength(w, font=f_w) for l, w in teile)
+        luecke = (W - 2 * rand - breite) / (len(teile) - 1)
+        if luecke >= 12:
+            break
+    x = rand
+    for l, w in teile:
+        d.text((x, y + 3), l, font=f_l, fill=90)
+        x += d.textlength(l + " ", font=f_l)
+        d.text((x, y), w, font=f_w, fill=0)
+        x += d.textlength(w, font=f_w) + luecke
+    return y + 30
+
+
 # --- Zeichnen ---------------------------------------------------------------
 
 def kuerze(draw, text, f, breite):
@@ -475,11 +508,11 @@ def zeichne(jetzt, wetter, termine, ort, tage, kalender=True, vrm=None, mit_vrm=
     vrm_oben = None
     if mit_vrm:
         if not kalender:
-            y = zeichne_vrm(d, vrm, y, rand)
-            zeichne_wochenwetter(d, wetter, y, rand, max_tage=4)
+            y = zeichne_vrm_zeile(d, vrm, y, rand)
+            zeichne_wochenwetter(d, wetter, y, rand, max_tage=5)
             d.text((W / 2, H - 16), f"Aktualisiert {jetzt.strftime('%d.%m. %H:%M')}", font=font(13), fill=110, anchor="ms")
             return img
-        vrm_oben = H - 34 - 268  # Victron-Kacheln unten, Termine dazwischen
+        vrm_oben = H - 34 - 40  # Victron-Zeile unten, Termine dazwischen
     if not kalender:
         zeichne_wochenwetter(d, wetter, y, rand)
         d.text((W / 2, H - 16), f"Aktualisiert {jetzt.strftime('%d.%m. %H:%M')}", font=font(13), fill=110, anchor="ms")
@@ -546,7 +579,7 @@ def zeichne(jetzt, wetter, termine, ort, tage, kalender=True, vrm=None, mit_vrm=
         y += 8
 
     if vrm_oben is not None:
-        zeichne_vrm(d, vrm, vrm_oben, rand)
+        zeichne_vrm_zeile(d, vrm, vrm_oben, rand)
 
     # Fusszeile
     d.text((W / 2, H - 16), f"Aktualisiert {jetzt.strftime('%d.%m. %H:%M')}", font=font(13), fill=110, anchor="ms")
