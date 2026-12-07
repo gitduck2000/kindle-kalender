@@ -472,13 +472,14 @@ def zeichne(jetzt, wetter, termine, ort, tage, kalender=True, vrm=None, mit_vrm=
     y = 168
     if nachrichten:
         y = zeichne_nachrichten(d, nachrichten, y, rand)
+    vrm_oben = None
     if mit_vrm:
-        y = zeichne_vrm(d, vrm, y, rand)
         if not kalender:
+            y = zeichne_vrm(d, vrm, y, rand)
             zeichne_wochenwetter(d, wetter, y, rand, max_tage=4)
             d.text((W / 2, H - 16), f"Aktualisiert {jetzt.strftime('%d.%m. %H:%M')}", font=font(13), fill=110, anchor="ms")
             return img
-        tage = 3
+        vrm_oben = H - 34 - 268  # Victron-Kacheln unten, Termine dazwischen
     if not kalender:
         zeichne_wochenwetter(d, wetter, y, rand)
         d.text((W / 2, H - 16), f"Aktualisiert {jetzt.strftime('%d.%m. %H:%M')}", font=font(13), fill=110, anchor="ms")
@@ -501,19 +502,23 @@ def zeichne(jetzt, wetter, termine, ort, tage, kalender=True, vrm=None, mit_vrm=
 
     # Termine
     y += 14
-    unten = H - 40
+    unten = H - 40 if vrm_oben is None else vrm_oben - 4
     heute = jetzt.date()
     nach_tag = {}
     for t in termine:
         nach_tag.setdefault(t["tag"], []).append(t)
-    f_tag, f_zeit, f_titel = font(21, True), font(20), font(20)
-    zeilen_h = 29
+    if vrm_oben is None:
+        f_tag, f_zeit, f_titel = font(21, True), font(20), font(20)
+        zeilen_h, kopf_h = 29, 32
+    else:
+        f_tag, f_zeit, f_titel = font(18, True), font(18), font(18)
+        zeilen_h, kopf_h = 25, 26
     for i in range(tage):
         tag = heute + dt.timedelta(days=i)
         liste = nach_tag.get(tag, [])
         if not liste and i > 1:
             continue
-        if y + 34 > unten:
+        if y + kopf_h + zeilen_h > unten:
             break
         if i == 0:
             kopf = "Heute"
@@ -522,7 +527,7 @@ def zeichne(jetzt, wetter, termine, ort, tage, kalender=True, vrm=None, mit_vrm=
         else:
             kopf = f"{WOCHENTAGE[tag.weekday()]}, {tag.day}.{tag.month}."
         d.text((rand, y), kopf, font=f_tag, fill=0)
-        y += 32
+        y += kopf_h
         if not liste:
             d.text((rand + 16, y), "keine Termine", font=f_titel, fill=110)
             y += zeilen_h + 6
@@ -539,6 +544,9 @@ def zeichne(jetzt, wetter, termine, ort, tage, kalender=True, vrm=None, mit_vrm=
             d.text((rand + 96, y), kuerze(d, t["titel"], f_titel, W - rand - 96 - rand), font=f_titel, fill=0)
             y += zeilen_h
         y += 8
+
+    if vrm_oben is not None:
+        zeichne_vrm(d, vrm, vrm_oben, rand)
 
     # Fusszeile
     d.text((W / 2, H - 16), f"Aktualisiert {jetzt.strftime('%d.%m. %H:%M')}", font=font(13), fill=110, anchor="ms")
