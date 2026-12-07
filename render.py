@@ -178,6 +178,8 @@ def hole_wetter_brightsky(lat, lon):
 
 # --- Kalender ---------------------------------------------------------------
 
+TERMIN_DIAGNOSE = []
+
 def hole_termine(urls, start, ende):
     import icalendar
     import recurring_ical_events
@@ -192,7 +194,16 @@ def hole_termine(urls, start, ende):
         r = requests.get(url, timeout=30)
         r.raise_for_status()
         cal = icalendar.Calendar.from_ical(r.content)
+        for komp in cal.walk("VEVENT"):
+            TERMIN_DIAGNOSE.append(" | ".join(str(x) for x in (
+                komp.get("SUMMARY"), komp.get("DTSTART").dt if komp.get("DTSTART") else "",
+                komp.get("RRULE").to_ical().decode() if komp.get("RRULE") else "",
+                "EXDATE" if komp.get("EXDATE") else "",
+                "RECURRENCE-ID " + str(komp.get("RECURRENCE-ID").dt) if komp.get("RECURRENCE-ID") else "",
+                komp.get("STATUS") or "", komp.get("LAST-MODIFIED").dt if komp.get("LAST-MODIFIED") else "")))
         for ev in recurring_ical_events.of(cal).between(start, ende):
+            if str(ev.get("STATUS", "")).upper() == "CANCELLED":
+                continue  # abgesagte Termine nicht anzeigen
             a = ev.get("DTSTART").dt
             e = ev.get("DTEND").dt if ev.get("DTEND") else None
             ganztag = not isinstance(a, dt.datetime)
@@ -727,6 +738,9 @@ def main():
     img = zeichne(jetzt, wetter, termine, ort, tage, kalender, vrm, mit_vrm, nachrichten)
     os.makedirs(os.path.dirname(ausgabe) or ".", exist_ok=True)
     img.save(ausgabe, optimize=True)
+    if os.environ.get("TERMIN_DIAGNOSE") == "1":
+        with open(os.path.splitext(ausgabe)[0] + "-termine.txt", "w") as f:
+            f.write("\n".join(TERMIN_DIAGNOSE))
     print("gespeichert:", ausgabe)
 
 
