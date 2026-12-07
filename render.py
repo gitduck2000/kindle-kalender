@@ -247,20 +247,32 @@ def hole_feed(urls, anzahl):
     return []
 
 
+def stichworte(text):
+    import re
+    return {w for w in re.findall(r"[a-zäöüß]+", text.lower()) if len(w) >= 5}
+
+
 def hole_schlagzeilen(anzahl=3):
-    """Je eine Schlagzeile pro Quelle (tagesschau, Deutschlandfunk, ZEIT), Luecken aus den anderen auffuellen."""
-    vorrat = [(name, hole_feed(urls, anzahl)) for name, urls in NACHRICHTEN_QUELLEN]
-    ergebnis, gesehen = [], set()
-    for runde in range(anzahl):
+    """Je eine Schlagzeile pro Quelle (tagesschau, Deutschlandfunk, ZEIT), moeglichst zu verschiedenen Themen."""
+    vorrat = [(name, hole_feed(urls, 10)) for name, urls in NACHRICHTEN_QUELLEN]
+    ergebnis, themen = [], []
+
+    def neues_thema(titel):
+        w = stichworte(titel)
+        return all(len(w & t) < 2 for t in themen)
+
+    for runde in range(10):
         for name, titel in vorrat:
             if len(ergebnis) >= anzahl:
-                break
-            if runde < len(titel) and titel[runde].lower() not in gesehen:
-                if runde == 0 or len(ergebnis) < anzahl:
-                    ergebnis.append((name, titel[runde]))
-                    gesehen.add(titel[runde].lower())
-        if len(ergebnis) >= anzahl:
-            break
+                return ergebnis
+            schon = [n for n, _ in ergebnis].count(name)
+            if schon > runde:
+                continue
+            for kandidat in titel:
+                if neues_thema(kandidat):
+                    ergebnis.append((name, kandidat))
+                    themen.append(stichworte(kandidat))
+                    break
     return ergebnis
 
 
