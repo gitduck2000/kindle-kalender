@@ -440,8 +440,43 @@ def zeichne_vrm(d, vrm, y, rand):
     return y + 16
 
 
+def vrm_symbol(d, art, x, y, g, soc=None):
+    """Kleines Symbol (Hoehe g) mit linker oberer Ecke bei x, y; gibt die Breite zurueck."""
+    lw = 2
+    if art == "akku":
+        b, h = g * 0.95, g * 0.6
+        oy = y + (g - h) / 2
+        d.rectangle([x, oy, x + b, oy + h], outline=0, width=lw)
+        d.rectangle([x + b + 1, oy + h * 0.3, x + b + 3, oy + h * 0.7], fill=0)
+        if soc is not None:
+            d.rectangle([x + 3, oy + 3, x + 3 + (b - 6) * max(0, min(100, soc)) / 100, oy + h - 3], fill=0)
+        return b + 4
+    if art == "sonne":
+        import math
+        cx, cy, r = x + g / 2, y + g / 2, g * 0.2
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=0)
+        for k in range(8):
+            w = k * math.pi / 4
+            d.line([cx + math.cos(w) * r * 1.5, cy + math.sin(w) * r * 1.5,
+                    cx + math.cos(w) * r * 2.4, cy + math.sin(w) * r * 2.4], fill=0, width=lw)
+        return g
+    if art == "haus":
+        m = x + g / 2
+        d.polygon([(x, y + g * 0.45), (m, y + g * 0.05), (x + g, y + g * 0.45)], fill=0)
+        d.rectangle([x + g * 0.15, y + g * 0.45, x + g * 0.85, y + g * 0.95], fill=0)
+        d.rectangle([x + g * 0.42, y + g * 0.62, x + g * 0.58, y + g * 0.95], fill=255)
+        return g
+    if art == "stecker":
+        d.rectangle([x + g * 0.15, y + g * 0.3, x + g * 0.85, y + g * 0.7], fill=0)
+        d.rectangle([x + g * 0.85, y + g * 0.38, x + g * 1.05, y + g * 0.46], fill=0)
+        d.rectangle([x + g * 0.85, y + g * 0.54, x + g * 1.05, y + g * 0.62], fill=0)
+        d.line([x, y + g * 0.5, x + g * 0.15, y + g * 0.5], fill=0, width=lw)
+        return g * 1.05
+    return 0
+
+
 def zeichne_vrm_zeile(d, vrm, y, rand):
-    """Victron-Werte kompakt in einer Zeile, gibt die neue y-Position zurueck."""
+    """Victron-Werte kompakt in einer Zeile mit Symbolen, gibt die neue y-Position zurueck."""
     d.line([rand, y, W - rand, y], fill=0, width=2)
     y += 10
     if not vrm:
@@ -455,19 +490,19 @@ def zeichne_vrm_zeile(d, vrm, y, rand):
     netz = vrm.get("netz_w")
     if netz is None:
         netz = vrm.get("eingang_w")
-    teile = [("Akku", akku_wert), ("Solar", leistung(vrm.get("pv_w"))),
-             ("Last", leistung(vrm.get("verbrauch_w"))),
-             ("Land", "aus" if netz is None or abs(netz) < 5 else leistung(netz))]
-    for groesse in (18, 17, 16, 15, 14):
-        f_l, f_w = font(groesse - 3), font(groesse, True)
-        breite = sum(d.textlength(l + " ", font=f_l) + d.textlength(w, font=f_w) for l, w in teile)
-        luecke = (W - 2 * rand - breite) / (len(teile) - 1)
-        if luecke >= 12:
+    teile = [("akku", akku_wert), ("sonne", leistung(vrm.get("pv_w"))),
+             ("haus", leistung(vrm.get("verbrauch_w"))),
+             ("stecker", "aus" if netz is None or abs(netz) < 5 else leistung(netz))]
+    for groesse in (19, 18, 17, 16, 15, 14):
+        f_w = font(groesse, True)
+        g = groesse + 1
+        breiten = [(g * 1.1 if art in ("akku", "stecker") else g) + 6 + d.textlength(w, font=f_w) for art, w in teile]
+        luecke = (W - 2 * rand - sum(breiten)) / (len(teile) - 1)
+        if luecke >= 14:
             break
     x = rand
-    for l, w in teile:
-        d.text((x, y + 3), l, font=f_l, fill=90)
-        x += d.textlength(l + " ", font=f_l)
+    for art, w in teile:
+        x += vrm_symbol(d, art, x, y + 1, g, soc if art == "akku" else None) + 6
         d.text((x, y), w, font=f_w, fill=0)
         x += d.textlength(w, font=f_w) + luecke
     return y + 30
