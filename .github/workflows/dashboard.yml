@@ -38,6 +38,7 @@ jobs:
           AUSGABE: site/${{ secrets.BILDNAME || 'dashboard' }}.png
           VRM_TOKEN: ${{ secrets.VRM_TOKEN }}
           VRM_ANLAGE: ${{ vars.VRM_ANLAGE || '156732' }}
+          TERMIN_DIAGNOSE: "1"
         run: |
           python render.py
           echo "Hier gibt es nichts zu sehen." > site/index.html
