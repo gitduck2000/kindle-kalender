@@ -1,7 +1,6 @@
 """Erzeugt ein 600x800 Graustufen-PNG mit Kalender und Wetter fuer einen Kindle 4.
 
 Einstellungen ueber Umgebungsvariablen:
-  ICAL_URLS      ein oder mehrere iCloud-Kalenderlinks (webcal:// oder https://), durch Leerzeichen/Zeilen getrennt
   ORT            Anzeigename des Orts, z. B. "Berlin"
   LAT, LON       Koordinaten fuer das Wetter
   TAGE           wie viele Tage Termine angezeigt werden (Standard 7)
@@ -174,53 +173,6 @@ def hole_wetter_brightsky(lat, lon):
                      "regen": max(regen) if regen else None})
     jetzt_code = art_aus([jetzt.get("icon")] * 2)
     return {"temp": jetzt.get("temperature"), "code": jetzt_code, "tage": tage[:8]}
-
-
-# --- Kalender ---------------------------------------------------------------
-
-TERMIN_DIAGNOSE = []
-
-def hole_termine(urls, start, ende):
-    import icalendar
-    import recurring_ical_events
-    import requests
-    termine = []
-    for url in urls:
-        url = url.strip()
-        if not url:
-            continue
-        if url.startswith("webcal://"):
-            url = "https://" + url[len("webcal://"):]
-        r = requests.get(url, timeout=30)
-        r.raise_for_status()
-        cal = icalendar.Calendar.from_ical(r.content)
-        for komp in cal.walk("VEVENT"):
-            TERMIN_DIAGNOSE.append(" | ".join(str(x) for x in (
-                komp.get("SUMMARY"), komp.get("DTSTART").dt if komp.get("DTSTART") else "",
-                komp.get("RRULE").to_ical().decode() if komp.get("RRULE") else "",
-                "EXDATE" if komp.get("EXDATE") else "",
-                "RECURRENCE-ID " + str(komp.get("RECURRENCE-ID").dt) if komp.get("RECURRENCE-ID") else "",
-                komp.get("STATUS") or "", komp.get("LAST-MODIFIED").dt if komp.get("LAST-MODIFIED") else "")))
-        for ev in recurring_ical_events.of(cal).between(start, ende):
-            if str(ev.get("STATUS", "")).upper() == "CANCELLED":
-                continue  # abgesagte Termine nicht anzeigen
-            a = ev.get("DTSTART").dt
-            e = ev.get("DTEND").dt if ev.get("DTEND") else None
-            ganztag = not isinstance(a, dt.datetime)
-            if ganztag:
-                e = e or a + dt.timedelta(days=1)
-                tag = a
-                while tag < e:
-                    if start.date() <= tag < ende.date():
-                        termine.append({"tag": tag, "zeit": None, "titel": str(ev.get("SUMMARY", "Termin"))})
-                    tag += dt.timedelta(days=1)
-            else:
-                if a.tzinfo is None:
-                    a = a.replace(tzinfo=TZ)
-                a = a.astimezone(TZ)
-                termine.append({"tag": a.date(), "zeit": a, "titel": str(ev.get("SUMMARY", "Termin"))})
-    termine.sort(key=lambda t: (t["tag"], t["zeit"] is not None, t["zeit"] or dt.datetime.min.replace(tzinfo=TZ), t["titel"]))
-    return termine
 
 
 # --- Nachrichten (tagesschau.de) ---------------------------------------------
@@ -712,11 +664,9 @@ def main():
                 break
             except Exception as e:  # Wetter darf fehlen, Kalender trotzdem zeigen
                 print("Wetter nicht verfuegbar:", quelle.__name__, e, file=sys.stderr)
-        start = dt.datetime.combine(jetzt.date(), dt.time.min, TZ)
-        urls = os.environ.get("ICAL_URLS", "").split()
-        termine = hole_termine(urls, start, start + dt.timedelta(days=tage)) if urls else []
+        termine = []  # Kalender bewusst entfernt
 
-    kalender = bool(os.environ.get("ICAL_URLS", "").split()) or os.environ.get("DEMO") == "1"
+    kalender = os.environ.get("DEMO") == "1"
     vrm, mit_vrm = None, bool(os.environ.get("VRM_TOKEN"))
     if os.environ.get("DEMO_VRM") == "1":
         vrm, mit_vrm = {"soc": 80.8, "akku_w": -187, "pv_w": 0, "verbrauch_w": 211, "netz_w": None,
@@ -738,9 +688,6 @@ def main():
     img = zeichne(jetzt, wetter, termine, ort, tage, kalender, vrm, mit_vrm, nachrichten)
     os.makedirs(os.path.dirname(ausgabe) or ".", exist_ok=True)
     img.save(ausgabe, optimize=True)
-    if os.environ.get("TERMIN_DIAGNOSE") == "1":
-        with open(os.path.splitext(ausgabe)[0] + "-termine.txt", "w") as f:
-            f.write("\n".join(TERMIN_DIAGNOSE))
     print("gespeichert:", ausgabe)
 
 
