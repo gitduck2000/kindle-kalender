@@ -31,7 +31,6 @@ jobs:
 
       - name: Bild zeichnen
         env:
-          ICAL_URLS: ${{ secrets.ICAL_URLS }}
           ORT: ${{ vars.ORT || 'Berlin' }}
           LAT: ${{ vars.LAT || '52.475' }}
           LON: ${{ vars.LON || '13.335' }}
